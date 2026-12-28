@@ -19,13 +19,15 @@
 Версия выбирается флагом **обязательным**:
 
 - `./gradlew build -Pmc=1.21.1`    — yarn (Fabric mod)
-- `./gradlew build -Pmc=1.21.4`    — yarn (Fabric mod)
-- `./gradlew build -Pmc=1.21.8`    — yarn (Fabric mod)
 - `./gradlew build -Pmc=1.21.10`   — yarn (Fabric mod)
-- `./gradlew build -Pmc=1.21.11`   — yarn (Fabric mod)
 - `./gradlew build -Pmc=26.2`      — необфусцированная MC (дефолт при отсутствии `-Pmc`)
+- `./gradlew build -Pmc=26.3`      — необфусцированная MC
 
-Все сборки: BUILD SUCCESSFUL, 727 тестов, 0 failures (проверено 27.09.2026).
+Поддержка `1.21.4`, `1.21.8` и `1.21.11` прекращена (28.12.2026): версии
+потеряли спрос, и мы перешли на популярные аналоги — это ускоряет обновления
+мода и исправление багов. Не обновлять это решение без проверки спроса.
+
+Все сборки: BUILD SUCCESSFUL, 0 failures (проверено 28.12.2026).
 Плюс каждая версия проверена запуском `./gradlew runServer -Pmc=<версия>`:
 мод инициализируется, каналы регистрируются, сервер доходит до `Done (...)!`.
 Только эта проверка ловит падение в версионной обвязке — сборки и тесты проходят.
@@ -59,7 +61,7 @@ versions/<mc>/gradle.properties           # minecraft_version, loader/fabric/yar
 - В корне: Loom 1.17.x **не делится** между версиями — применяется условно в build.gradle:
   - yarn-версии (`verProps.yarn_mappings` есть): `apply plugin: 'fabric-loom'` (legacy, полный remap,
     нужен для `mappings` и modImplementation)
-  - 26.2 (без yarn_mappings): `apply plugin: 'net.fabricmc.fabric-loom'` (no-remap)
+  - 26.2, 26.3 (без yarn_mappings): `apply plugin: 'net.fabricmc.fabric-loom'` (no-remap)
 - **ВАЖНО**: в Loom 1.17 плагин `net.fabricmc.fabric-loom` — это no-remap маркер
   (`LoomNoRemapGradlePlugin`). Он НЕ создаёт `mappings`-конфиг и не регистрирует
   mod-конфигурации (`modImplementation` и т.п.). Поэтому yarn-версии обязаны
@@ -78,11 +80,9 @@ versions/<mc>/gradle.properties           # minecraft_version, loader/fabric/yar
 | MC | loom | loader | fabric-api | FLK/Kotlin | JDK | yarn | маппинги |
 |---|---|---|---|---|---|---|---|
 | 1.21.1 | 1.17.20 (remap `fabric-loom`) | 0.19.5 | 0.116.17+1.21.1 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 21 | 1.21.1+build.3 | да |
-| 1.21.4 | 1.17.20 (remap `fabric-loom`) | 0.19.5 | 0.119.4+1.21.4 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 21 | 1.21.4+build.8 | да |
-| 1.21.8 | 1.17.20 (remap `fabric-loom`) | 0.19.5 | 0.136.1+1.21.8 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 21 | 1.21.8+build.1 | да |
 | 1.21.10 | 1.17.20 (remap `fabric-loom`) | 0.19.5 | 0.138.4+1.21.10 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 21 | 1.21.10+build.3 | да |
-| 1.21.11 | 1.17.20 (remap `fabric-loom`) | 0.19.5 | 0.141.6+1.21.11 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 21 | 1.21.11+build.6 | да |
 | 26.2 | 1.17.20 (no-remap `net.fabricmc.fabric-loom`) | 0.19.5 | 0.160.0+26.2 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 26 | — | нет (необфусц.) |
+| 26.3 | 1.17.20 (no-remap `net.fabricmc.fabric-loom`) | 0.19.5 | 0.170.0+26.3 | 1.14.1+kotlin.2.4.20 / 2.4.20 | 26 | — | нет (необфусц.) |
 
 ## Серверная синхронизация плащей (CapeCraft Sync)
 
@@ -175,33 +175,34 @@ versions/<mc>/gradle.properties           # minecraft_version, loader/fabric/yar
 Запускать через `setsid`, иначе клиент умирает вместе с терминалом.
 
 ### Точки расхождения API между версиями
-| Что | 1.21.1–1.21.8 | 1.21.10 | 1.21.11 | 26.2 (Mojang) |
-|---|---|---|---|---|
-| буфер кодеков | `RegistryByteBuf` | `RegistryByteBuf` | `RegistryByteBuf` | `RegistryFriendlyByteBuf` |
-| payload | `CustomPayload` + `getId()` | то же | то же | `CustomPacketPayload` + `type()` |
-| id payload | `CustomPayload.Id(Identifier.of(ns, path))` | то же | то же | `CustomPacketPayload.Type(Identifier.fromNamespaceAndPath(ns, path))` |
-| codec | `PacketCodec` | то же | то же | `StreamCodec` |
-| регистрация каналов | `PayloadTypeRegistry.playC2S/playS2C` | то же | то же | `...serverboundPlay/clientboundPlay` |
-| регистрация команд | `CommandRegistrationCallback` (2 арг.) | то же | то же | 3 арг. (`+ Commands.CommandSelection`) |
-| команда | `CommandManager.literal` | то же | то же | `Commands.literal` |
-| право на `/capecraft` | `hasPermissionLevel(2)` | то же | `permissions.hasPermission(Permission.Level(PermissionLevel.GAMEMASTERS))` | `permissions().hasPermission(Permission.HasCommandLevel(PermissionLevel.GAMEMASTERS))` |
-| мир игрока (сервер) | `player.world` | `player.entityWorld` | `player.entityWorld` | `player.level()` |
-| время суток | `world.timeOfDay` | то же | то же | `world.getOverworldClockTime()` (`getDayTime()` больше нет) |
-| биом | `world.getBiome(pos)` | то же | то же | `world.biomeManager.getBiome(pos)` |
-| ключ измерения | `world.getRegistryKey()` | то же | то же | `world.dimension()` |
-| ответ клиенту | `sendFeedback({ Text })` | то же | то же | `sendSuccess({ Component })` |
-| соединение (клиент) | `MinecraftClient.networkHandler` | то же | то же | `Minecraft.getConnection()` |
+| Что | 1.21.1 | 1.21.10 | 26.2 / 26.3 (Mojang) |
+|---|---|---|---|
+| буфер кодеков | `RegistryByteBuf` | `RegistryByteBuf` | `RegistryFriendlyByteBuf` |
+| payload | `CustomPayload` + `getId()` | то же | `CustomPacketPayload` + `type()` |
+| id payload | `CustomPayload.Id(Identifier.of(ns, path))` | то же | `CustomPacketPayload.Type(Identifier.fromNamespaceAndPath(ns, path))` |
+| codec | `PacketCodec` | то же | `StreamCodec` |
+| регистрация каналов | `PayloadTypeRegistry.playC2S/playS2C` | то же | `...serverboundPlay/clientboundPlay` |
+| регистрация команд | `CommandRegistrationCallback` (2 арг.) | то же | 3 арг. (`+ Commands.CommandSelection`) |
+| команда | `CommandManager.literal` | то же | `Commands.literal` |
+| право на `/capecraft` | `hasPermissionLevel(2)` | `permissions.hasPermission(Permission.Level(PermissionLevel.GAMEMASTERS))` | `permissions().hasPermission(Permission.HasCommandLevel(PermissionLevel.GAMEMASTERS))` |
+| мир игрока (сервер) | `player.world` | `player.entityWorld` | `player.level()` |
+| время суток | `world.timeOfDay` | то же | `world.getOverworldClockTime()` (`getDayTime()` больше нет) |
+| биом | `world.getBiome(pos)` | то же | `world.biomeManager.getBiome(pos)` |
+| ключ измерения | `world.getRegistryKey()` | то же | `world.dimension()` |
+| ответ клиенту | `sendFeedback({ Text })` | то же | `sendSuccess({ Component })` |
+| соединение (клиент) | `MinecraftClient.networkHandler` | то же | `Minecraft.getConnection()` |
 
-`hasPermissionLevel(2)` в 1.21.11 и уровневые права в 26.2 вынесены в
-`CapeServerPermission.GAMEMASTER` — это единственное место, где версии
-расходятся по правам; в 26.2 форма `hasPermission(Permission.HasCommandLevel(...))`
-работает и для `LevelBasedPermissionSet`, и для `PermissionSetUnion`.
+`hasPermissionLevel(2)` в 1.21.1, уровневые права в 1.21.10 и 26.2/26.3
+вынесены в `CapeServerPermission.GAMEMASTER` — это единственное место, где
+версии расходятся по правам; в 26.2/26.3 форма
+`hasPermission(Permission.HasCommandLevel(...))` работает и для
+`LevelBasedPermissionSet`, и для `PermissionSetUnion`.
 
 ### id канала НЕЛЬЗЯ собирать из строки целиком (регрессия, ловилась только в игре)
 
 Ни `CustomPayload.id("ns:path")`, ни `CustomPacketPayload.createType("ns:path")`
 **не понимают** неймспейс. Оба зовут `Identifier.withDefaultNamespace(...)`, а он
-в 26.2 и в yarn 1.21.11 устроен так:
+в 26.2/26.3 и в yarn 1.21.1/1.21.10 устроен так:
 
 ```
 ldc "minecraft"      // неймспейс — всегда
@@ -217,7 +218,7 @@ IdentifierException / InvalidIdentifierException:
   Non [a-z0-9/._-] character in path of location: minecraft:capecraft:sync_req
 ```
 
-Это ломало **все шесть версий** (не только 26.2) и не ловилось ни компиляцией,
+Это ломало **все поддерживаемые версии** (не только 26.2) и не ловилось ни компиляцией,
 ни тестами — падало только при реальном запуске. Канал собирается только через
 `SyncProtocol.channelNamespace/channelPath` (в общем коде), а версионная обвязка
 собирает `Identifier`/`Id` из готовых частей. Инвариант «ровно одно двоеточие,
@@ -330,14 +331,11 @@ LCG с общим фиксированным сидом даёт всем кли
 | Версия | Пайплайн CapeFeatureRenderer | Рендер плаща |
 |---|---|---|
 | 1.21.1 | `render(MatrixStack, VertexConsumerProvider, int, AbstractClientPlayerEntity, float, float, float, float, float, float)` — живая сущность | **НЕ отменять ваниль!** Физика (качание/гравитация/ветер) считается ВНУТРИ `render()`, в самом конце `model.renderCape(...)`. Подменяем только текстуру через `@Redirect` на `AbstractClientPlayerEntity.getSkinTextures()` → возвращаем новый `SkinTextures` (record) с нашим `capeTexture`. `matrices` в ctx = новый пустой `MatrixStack()`. Accessor на `model` НЕ используется. |
-| 1.21.4 | `render(MatrixStack, VertexConsumerProvider, int, PlayerEntityRenderState, float, float)` — RenderState + VertexConsumerProvider | `@Inject HEAD` без cancel → `state.skinTextures = SkinTextures(...)` (`client.util.SkinTextures`, конструктор + `model`), текстура подменяется, рендер ванильный |
-| 1.21.8 | `render(MatrixStack, VertexConsumerProvider, int, PlayerEntityRenderState, float, float)` | как 1.21.4; без `outlineColor` в state → белый дефолт |
 | 1.21.10 | `render(MatrixStack, OrderedRenderCommandQueue, int, PlayerEntityRenderState, float, float)` | `state.skinTextures = SkinTextures(body, cape, elytra, model, secure)` (`entity.player.SkinTextures`); cape = **`AssetInfo.TextureAssetInfo(texture, texture)`** — ВАЖНО: двухаргументный конструктор, иначе `texturePath` автомаппится в `textures/<id>.png` и ваниль не находит текстуру (чёрно-фиолетовая) |
-| 1.21.11 | как 1.21.10, но `RenderLayer`/`getEntitySolid` → **`RenderLayers.entitySolid`** (API переименования); текстура тоже через `TextureAssetInfo(texture, texture)` |
-| 26.2 (Mojang) | `render` → `submit(PoseStack, SubmitNodeCollector, int, AvatarRenderState, float, float)` | `state.skin = PlayerSkin(body, ClientAsset.DownloadedTexture(texture, ""), elytra, model, secure)` — `texturePath()` возвращает переданный id как есть (без маппинга) | 
+| 26.2 / 26.3 (Mojang) | `render` → `submit(PoseStack, SubmitNodeCollector, int, AvatarRenderState, float, float)` | `state.skin = PlayerSkin(body, ClientAsset.DownloadedTexture(texture, ""), elytra, model, secure)` — `texturePath()` возвращает переданный id как есть (без маппинга) | 
 
 Особенности портов:
-- 1.21.1: `CapeTexture` пишет пиксели через `NativeImage.setColor` с конвертацией `argbToAbgr` (в 1.21.1 нет `setColorArgb`; в 1.21.4+ используется `setColorArgb` без конвертации).
+- 1.21.1: `CapeTexture` пишет пиксели через `NativeImage.setColor` с конвертацией `argbToAbgr` (в 1.21.1 нет `setColorArgb`; в 1.21.10 и 26.2/26.3 используется `setColorArgb` без конвертации).
 - 1.21.1: конструктор `NativeImageBackedTexture(String, int, int, boolean)` отсутствует → использовать `(int, int, boolean)`.
 - 1.21.1 (проверено в игре 10.09.2026): при отмене ванильного `render()` плащ застывает в туловище и не двигается — физика живёт в самом `render()`. Решено через `@Redirect getSkinTextures()`.
 
@@ -419,7 +417,7 @@ LCG с общим фиксированным сидом даёт всем кли
 ```bash
 # Полная сборка версии (компиляция + тесты + remapJar) — clean НЕ обязателен,
 # у каждой версии свой build/<mc>.
-./gradlew build -Pmc=1.21.1    # и 1.21.4, 1.21.8, 1.21.10, 1.21.11, 26.2
+./gradlew build -Pmc=1.21.1    # и 1.21.10, 26.2, 26.3
 ./gradlew cleanAll             # снести выходы всех версий
 ./gradlew publishArtifact -Pmc=26.2   # только переопубликовать jar в artifacts/
 ./gradlew lspJar               # пересобрать artifacts/capecraft-lsp.jar (нужно после правок в lsp/)
@@ -436,7 +434,13 @@ nvim --headless -u ~/.config/nvim/init.lua \
 `nvim -u NONE` для этой проверки не годится: там нет ни filetype, ни темы, то
 есть ровно то, ради чего проверяем.
 
-Все шесть версий: BUILD SUCCESSFUL, 847 тестов на версию (5082 суммарно), 0 failures.
+Все четыре версии: BUILD SUCCESSFUL, 0 failures; матрица `ci.yml` включает 26.3
+(Java 26). 26.3 проверена отдельно: 1145 тестов, 0 failures,
+`runServer -Pmc=26.3` дошёл до `Done (2.145s)!`. Живой стенд 26.3
+(сервер + `GGSHNIKK` + `Eonixx`, протокол v4): оба клиента вошли,
+`CapeTexture: создана 64x32` на обеих сторонах, у `GGSHNIKK` провайдер с
+`skins.ggshnikk.online/api/v3/skins/{username}/cape.png`, у `Eonixx` своих
+провайдеров нет.
 
 ### Тесты, которые читают репозиторий
 
@@ -526,7 +530,7 @@ Workflow (`.github/workflows/ci.yml`) на каждый `mc` делает
 Мод пишет на диск ровно в одном месте — `CapeConfig.writeDefault()`, и только
 если выбранного файла нет. Выбор файла и проверка «надо ли создавать дефолт»
 вынесены в `CapeConfigFiles` (общий код), потому что этот же выбор повторялся
-в `ServerCapeConfig` на всех шести версиях.
+в `ServerCapeConfig` на всех четырёх версиях.
 
 Инвариант: **существующий `config/capecraft.kn` никогда не перезаписывается** —
 ни при старте, ни при `/capecraft reload`, ни при `/capecraft reload` на сервере.
@@ -811,7 +815,7 @@ version-free, и это ломало попытку собрать LSP отде�
   Расхождение выглядит исправно с обеих сторон: в редакторе поле есть, в игре
   конфиг падает.
 - **`CapeWhenRoots` в core, но без MC API.** Класс лежит в общем source set и
-  держит реестр; `EntityWorldContext`/`MinecraftWorldContext` во всех шести
+  держит реестр; `EntityWorldContext`/`MinecraftWorldContext` во всех четырёх
   версиях отдают `subjectEntity()` и `addonField()`. Core и LSP не тянут
   `CapeApiHolder` — это MC-объект, в редакторе его нет.
 - **Локальность решает контекст, не читатель.** `EntityWorldContext.addonField`

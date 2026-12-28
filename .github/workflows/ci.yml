@@ -19,15 +19,11 @@ jobs:
         include:
           - mc: 1.21.1
             java: 21
-          - mc: 1.21.4
-            java: 21
-          - mc: 1.21.8
-            java: 21
           - mc: 1.21.10
             java: 21
-          - mc: 1.21.11
-            java: 21
           - mc: 26.2
+            java: 26
+          - mc: 26.3
             java: 26
     steps:
       - uses: actions/checkout@v4

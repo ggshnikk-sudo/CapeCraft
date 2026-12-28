@@ -86,7 +86,7 @@ sourceSets {
 
 // Каждая версия MC собирается в СВОЙ каталог: переключение -Pmc не должно
 // смешивать классы и incremental-кэш Kotlin разных версий. Раньше общий
-// build/ приводил к ровно этому — после 26.2 сборка 1.21.11 без clean падала
+// build/ приводил к ровно этому — после 26.2 сборка 1.21.10 без clean падала
 // с «Unresolved reference 'CapeCraftClient'», показывая классы от другой версии.
 layout.buildDirectory = layout.projectDirectory.dir("build/${mc}")
 

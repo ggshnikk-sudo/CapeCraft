@@ -12,6 +12,7 @@ import dev.ggtv.capecraft.memory.MemoryManager
 import dev.ggtv.capecraft.provider.CapeFetcher
 import dev.ggtv.capecraft.provider.CompositeFetcher
 import dev.ggtv.capecraft.provider.NetImageFetcher
+import dev.ggtv.capecraft.provider.RelayHttpFetcher
 import dev.ggtv.capecraft.sync.NetImageStore
 import dev.ggtv.capecraft.sync.ObjectCapePolicy
 import dev.ggtv.capecraft.provider.FetchError
@@ -61,6 +62,8 @@ class CapeRegistry(
     private var root: String = System.getProperty("user.dir", "."),
     @Volatile
     private var world: WorldContext = MinecraftWorldContext,
+    @Volatile
+    private var relaySettings: RelaySettings = RelaySettings(),
 ) {
     /**
      * Кэш картинок, пришедших по Sync v2, и одновременно источник для
@@ -73,6 +76,17 @@ class CapeRegistry(
     val networkImages: NetImageStore = NetImageStore()
 
     private val fetcher: CapeFetcher = CompositeFetcher(net = NetImageFetcher(networkImages))
+
+    /**
+     * Фетчер для чужих наборов `DECLARED`, когда включён `capeCraft.relay.enabled`.
+     *
+     * `NetImage` (присланные чанками `file`-плащи) берётся из того же [networkImages],
+     * а `Url`/`Json` идут только на релей и никогда напрямую к чужому адресу.
+     */
+    private val relayFetcher: CapeFetcher = CompositeFetcher(
+        http = RelayHttpFetcher(baseUrlProvider = { relaySettings.url }),
+        net = NetImageFetcher(networkImages),
+    )
 
     // @Volatile: reload сбрасывает эти ссылки с рендер-потока, а воркер читает их
     // в фоне — сменившийся провайдер/лимиты/root/кэш должны быть сразу видимы.
@@ -295,11 +309,11 @@ class CapeRegistry(
             val gen = (objectGeneration[local] ?: 0) + 1
             objectGeneration[local] = gen
             // Последняя задача с новым поколением победит.
-            val ordered = orderFor(local, world, localUsername)
-            lastObjectFingerprint[local] = fingerprint(ordered)
-            if (ordered.isNotEmpty()) {
+            val order = orderFor(local, world, localUsername)
+            lastObjectFingerprint[local] = fingerprint(order.providers, order.viaRelay)
+            if (order.providers.isNotEmpty()) {
                 loading.add(local)
-                executor.execute { loadInBackground(local, ordered, gen) }
+                executor.execute { loadInBackground(local, order.providers, gen, order.viaRelay) }
             }
         }
         // Мой конфиг изменился — пересчитать надо ещё и тех, кто носит его по
@@ -357,13 +371,15 @@ class CapeRegistry(
      * набор, не объявился за [ObjectCapePolicy.ANNOUNCE_GRACE_MS] — мой, а
      * между этим ждём.
      */
-    private fun orderFor(id: String, context: WorldContext, username: String): List<Provider> {
+    private data class OrderResult(val providers: List<Provider>, val viaRelay: Boolean)
+
+    private fun orderFor(id: String, context: WorldContext, username: String): OrderResult {
         val now = nowMs()
         // putIfAbsent, а не присваивание: пересчёт `when` зовёт orderFor на
         // каждом кадре, и счётчик ожидания обязан считаться от первого
         // появления, а не обнуляться каждым вызовом.
         val firstSeen = firstSeenAt.putIfAbsent(id, now) ?: now
-        return ObjectCapePolicy.resolve(
+        val resolution = ObjectCapePolicy.resolve(
             isSelf = id == localPlayerId,
             declaredProviders = objectFunctions[id],
             localProviders = providers,
@@ -379,7 +395,11 @@ class CapeRegistry(
                 name = "",
                 root = root,
             ),
-        ).providers
+        )
+        // Релей — только для чужого объявленного набора (`DECLARED`). Свой набор
+        // и принудительно навязанный мой идут напрямую, как и раньше.
+        val viaRelay = relaySettings.enabled && resolution.decision == ObjectCapePolicy.Decision.DECLARED
+        return OrderResult(resolution.providers, viaRelay)
     }
 
     /**
@@ -421,6 +441,32 @@ class CapeRegistry(
         textureReady.remove(id)
         loading.remove(id)
         return true
+    }
+
+    /**
+     * Сменить настройки релея на лету (`/cp reload`).
+     *
+     * Меняется маршрут только у чужих объявленных наборов: свои и принудительно
+     * навязанные локальные провайдеры релей не используют вовсе. Объявленные
+     * объекты сбрасываем по схеме [useObjectFunctions], иначе уже показанная
+     * текстура осталась бы загруженной старым путём (`ensureLoading` выходит
+     * по `textureReady`).
+     */
+    fun applyRelaySettings(new: RelaySettings) {
+        if (relaySettings == new) return
+        relaySettings = new
+        for (id in objectFunctions.keys.toList()) {
+            lastObjectFingerprint.remove(id)
+            lastDeclaredFingerprint.remove(id)
+            lastReevaluatedAt.remove(id)
+            objectGeneration[id] = (objectGeneration[id] ?: 0) + 1
+            synchronized(lock) {
+                memory.remove(id)
+                CapeTexture.release(id)
+            }
+            textureReady.remove(id)
+            loading.remove(id)
+        }
     }
 
     /** Отпечаток последнего объявленного набора — только для отсечки повторов. */
@@ -632,20 +678,20 @@ class CapeRegistry(
         if (ready) return                       // в CPU-кэше — текстуру создаст animate
         // Порядок провайдеров вычисляем ЗДЕСЬ (рендер-поток), где безопасно
         // читать живой мир; воркеру передаём уже готовый список.
-        val ordered = orderFor(uuid, context, username)
+        val order = orderFor(uuid, context, username)
         // Набора нет — грузить нечего: объект ещё ждёт объявления
         // (ObjectCapePolicy.WAIT) либо объявление пришло пустым. Раньше здесь
         // всё равно планировалась задача, и она падала в воркере с «нет
         // провайдеров» — по одной на каждый кадр рендера, все пять секунд
         // ожидания, плюс ошибка в `/cp list`.
-        if (ordered.isEmpty()) return
+        if (order.providers.isEmpty()) return
         if (loading.add(uuid)) {
-            val fp = fingerprint(ordered)
+            val fp = fingerprint(order.providers, order.viaRelay)
             lastObjectFingerprint[uuid] = fp
-            rememberAppliedOrder(uuid, ordered)
+            rememberAppliedOrder(uuid, order.providers)
             lastReevaluatedAt[uuid] = nowMs()
             val gen = objectGeneration[uuid] ?: 0
-            executor.execute { loadInBackground(uuid, ordered, gen) }
+            executor.execute { loadInBackground(uuid, order.providers, gen, order.viaRelay) }
         }
     }
 
@@ -675,12 +721,12 @@ class CapeRegistry(
      * результат чужого пересчёта.
      */
     private fun reevaluate(uuid: String, context: WorldContext) {
-        val ordered = orderFor(uuid, context, usernames[uuid].orEmpty())
-        val fp = fingerprint(ordered)
+        val order = orderFor(uuid, context, usernames[uuid].orEmpty())
+        val fp = fingerprint(order.providers, order.viaRelay)
         if (fp == lastObjectFingerprint[uuid]) return // порядок тот же — не трогаем
 
         lastObjectFingerprint[uuid] = fp
-        rememberAppliedOrder(uuid, ordered)
+        rememberAppliedOrder(uuid, order.providers)
         val gen = (objectGeneration[uuid] ?: 0) + 1
         objectGeneration[uuid] = gen
 
@@ -693,13 +739,13 @@ class CapeRegistry(
         textureReady.remove(uuid)
         loading.remove(uuid)
 
-        if (ordered.isEmpty()) return // новый набор пуст — плаща не будет
+        if (order.providers.isEmpty()) return // новый набор пуст — плаща не будет
         loading.add(uuid)
-        executor.execute { loadInBackground(uuid, ordered, gen) }
+        executor.execute { loadInBackground(uuid, order.providers, gen, order.viaRelay) }
     }
 
-    private fun fingerprint(ordered: List<Provider>): String =
-        ordered.joinToString("\u0000") { describe(it) }
+    private fun fingerprint(ordered: List<Provider>, viaRelay: Boolean): String =
+        ordered.joinToString("\u0000") { describe(it) } + "\u0002relay=" + viaRelay
 
     /**
      * Полное описание провайдера для отпечатка.
@@ -727,12 +773,13 @@ class CapeRegistry(
     }
 
     /** Фоновая загрузка+декод+деградация. Работает НЕ на рендер-потоке. */
-    private fun loadInBackground(uuid: String, ordered: List<Provider>, objectGen: Int) {
+    private fun loadInBackground(uuid: String, ordered: List<Provider>, objectGen: Int, viaRelay: Boolean) {
         val gen = generation.get()
         val username = usernames[uuid] ?: ""
         try {
             val ctx = Placeholders.Context(username = username, uuid = stripDashes(uuid), name = "")
-            val bytes = resolveCapeOrdered(ordered, ctx, root, fetcher, guard).bytes
+            val chosenFetcher = if (viaRelay) relayFetcher else fetcher
+            val bytes = resolveCapeOrdered(ordered, ctx, root, chosenFetcher, guard).bytes
             val decoded = ImageDecoder.decode(bytes, source = username)
             // Тяжёлая деградация (area-average по всем кадрам) — на воркере,
             // до захвата lock. Под lock только быстрая вставка в кэш.
@@ -962,11 +1009,11 @@ class CapeRegistry(
         // известные игроки локальным порядком — то есть чужие плащи
         // выбирались по моему биому, а это ровно то, что чинится.
         val local = localPlayerId ?: return
-        val ordered = orderFor(local, world, localUsername)
-        val fp = fingerprint(ordered)
+        val order = orderFor(local, world, localUsername)
+        val fp = fingerprint(order.providers, order.viaRelay)
         if (fp == lastObjectFingerprint[local]) return
         lastObjectFingerprint[local] = fp
-        rememberAppliedOrder(local, ordered)
+        rememberAppliedOrder(local, order.providers)
 
         val gen = (objectGeneration[local] ?: 0) + 1
         objectGeneration[local] = gen
@@ -976,9 +1023,9 @@ class CapeRegistry(
         }
         textureReady.remove(local)
         loading.remove(local)
-        if (ordered.isEmpty()) return
+        if (order.providers.isEmpty()) return
         loading.add(local)
-        executor.execute { loadInBackground(local, ordered, gen) }
+        executor.execute { loadInBackground(local, order.providers, gen, order.viaRelay) }
     }
 
     /** Отпечаток выбранного порядка провайдеров для последнего реалтайм-пересчёта. */

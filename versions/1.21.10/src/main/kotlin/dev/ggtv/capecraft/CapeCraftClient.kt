@@ -32,7 +32,12 @@ class CapeCraftClient : ClientModInitializer {
     override fun onInitializeClient() {
         CapeAddonLoader.load()
         config = CapeConfig()
-        registry = CapeRegistry(providers = config.providers, limits = config.limits, root = config.rootFor())
+        registry = CapeRegistry(
+            providers = config.providers,
+            limits = config.limits,
+            root = config.rootFor(),
+            relaySettings = config.relay,
+        )
         CapeCommands.register(registry)
         CapeSyncClient.initialize()
         warmUpLocalPlayerCape()

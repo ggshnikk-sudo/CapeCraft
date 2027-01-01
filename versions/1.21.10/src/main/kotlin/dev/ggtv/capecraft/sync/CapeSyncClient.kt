@@ -1,6 +1,7 @@
 package dev.ggtv.capecraft.sync
 
 import dev.ggtv.capecraft.CapeCraftClient
+import dev.ggtv.capecraft.RelaySettings
 import dev.ggtv.capecraft.CapeCraftLog
 import dev.ggtv.capecraft.provider.Provider
 import dev.ggtv.capecraft.provider.Source
@@ -44,6 +45,12 @@ object CapeSyncClient {
 
     private var settings: ServerSyncSettings = ServerSyncSettings()
 
+    @Volatile
+    private var relaySettings: RelaySettings = RelaySettings()
+
+    @Volatile
+    private var lastRoster: Roster? = null
+
     /** Тиков до следующего куска аплоада — свой троттлинг, а не общий backoff. */
     private var ticksToNextUpload: Int = 0
 
@@ -58,7 +65,7 @@ object CapeSyncClient {
 
     /** Подписка на сеть. Вызывается из клиентского entrypoint. */
     fun initialize() {
-        applySettings(CapeCraftClient.config.serverSync)
+        applySettings(CapeCraftClient.config.serverSync, CapeCraftClient.config.relay)
 
         ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
             state.onJoin()
@@ -72,6 +79,7 @@ object CapeSyncClient {
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
             state.onDisconnect()
             lastTruncated = 0
+            lastRoster = null
             // Ростер этого сервера больше не имеет силы. Чужие наборы выкидываем
             // вместе с байтами и текстурами: иначе они живут до конца сессии и
             // накапливаются на каждом заходе, а на следующем сервере рисуется
@@ -148,13 +156,23 @@ object CapeSyncClient {
      */
     private fun applyRoster(roster: Roster) {
         if (!state.onRoster(roster)) return // устаревшая ревизия
+        lastRoster = roster
+        applyRosterFunctions(roster)
+        publishOwnedImages()
+    }
+
+    private fun applyRosterFunctions(roster: Roster) {
         val registry = CapeCraftClient.registry
         val seen = HashSet<String>(roster.objects.size)
         for (obj in roster.objects) {
             seen.add(obj.id)
             registry.useObjectFunctions(
                 obj.id,
-                SyncRosterPolicy.toLocalProviders(obj.functions, settings.allowForeignUrls),
+                SyncRosterPolicy.toLocalProviders(
+                    obj.functions,
+                    settings.allowForeignUrls,
+                    relaySettings.enabled,
+                ),
             )
         }
         // Объекта в ПОЛНОМ снимке нет — объявления у него тоже нет. Снимаем
@@ -178,7 +196,6 @@ object CapeSyncClient {
                     "Лечится меньшим числом функций у игроков или ростом лимита роустера.",
             )
         }
-        publishOwnedImages()
     }
 
     /**
@@ -306,12 +323,25 @@ object CapeSyncClient {
     private fun canSend(): Boolean = ClientPlayNetworking.canSend(CapeSyncPayloads.ClientMessage.TYPE)
 
     /** Применить настройки и заново объявить набор. */
-    fun applySettings(new: ServerSyncSettings) {
+    fun applySettings(new: ServerSyncSettings) = applySettings(new, relaySettings)
+
+    fun applySettings(new: ServerSyncSettings, newRelay: RelaySettings) {
+        val policyChanged = settings.allowForeignUrls != new.allowForeignUrls ||
+            relaySettings.enabled != newRelay.enabled
         settings = new
+        relaySettings = newRelay
         // Не new.toState(): новый экземпляр обнулил бы ревизию снимка и
         // `wanted`, а сервер шлёт снимок только при изменении чьего-то набора —
         // после reload клиент остался бы без ростера до чужого reload.
         state.reconfigure(new.enabled, new.backoff)
+        // Новый снимок сервер сам не пришлёт (ревизия не менялась), а наборы,
+        // отфильтрованные старым правилом URL/релея, уже лежат в реестре.
+        // Пересчитываем их из последнего принятого снимка на главном потоке.
+        if (policyChanged) {
+            MinecraftClient.getInstance().execute {
+                lastRoster?.let { applyRosterFunctions(it) }
+            }
+        }
     }
 
     /** Сколько объектов потерял последний обрезанный снимок — для `/cp status`. */

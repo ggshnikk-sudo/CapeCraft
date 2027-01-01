@@ -80,9 +80,22 @@ jobs:
           path: artifacts/capecraft-lsp.jar
           retention-days: 14
 
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Test relay worker
+        working-directory: relay
+        run: node --test
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, relay]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

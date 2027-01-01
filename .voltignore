@@ -81,3 +81,7 @@ src/test/resources/generated/
 
 # --- Собранные jar'ы для релиза ---
 artifacts/
+
+# --- Локальное состояние Cloudflare Wrangler / npm ---
+relay/.wrangler/
+relay/node_modules/

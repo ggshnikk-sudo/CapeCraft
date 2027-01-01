@@ -525,22 +525,85 @@ Workflow (`.github/workflows/ci.yml`) на каждый `mc` делает
 - во всех версиях только `CapeFeatureRendererMixin` (accessor был удалён во всех портах:
   ваниль НЕ отменяется, подменяется лишь текстура плаща в render-state — физика ванильная)
 
-## Конфиг: единственная запись на диск
+## Конфиг: запись на диск — только дефолт и разовая миграция `relay`
 
-Мод пишет на диск ровно в одном месте — `CapeConfig.writeDefault()`, и только
+Мод создаёт файл на диске в одном месте — `CapeConfig.writeDefault()`, и только
 если выбранного файла нет. Выбор файла и проверка «надо ли создавать дефолт»
 вынесены в `CapeConfigFiles` (общий код), потому что этот же выбор повторялся
 в `ServerCapeConfig` на всех четырёх версиях.
 
-Инвариант: **существующий `config/capecraft.kn` никогда не перезаписывается** —
-ни при старте, ни при `/capecraft reload`, ни при `/capecraft reload` на сервере.
-Если `.kn` нет, но есть legacy `.crn` — читается `.crn`, дефолт не создаётся.
-Закрыто тестом `CapeConfigFilesTest` (на снятой проверке `Files.exists` падают
-четыре теста).
+Инвариант: **содержимое существующего конфига мод не переписывает**, кроме
+**одного узкого исключения** с `1.4.0` — `RelayConfigMigration`, вызываемый из
+`CapeConfig.reload()` в `try/catch`:
 
-Проверено на реальных логах инстанса 26.2: восемь запусков подряд
-(11.09–13.09.2026) — файл с 4 пользовательскими провайдерами сохранил
-содержимое и mtime, мод каждый раз читал `провайдеров 4`.
+- только `config/capecraft.kn` (`!resolution.fromEnv && resolution.file == path`);
+  legacy `.crn` и файл из `CAPECRAFT_CONFIG` не трогаются **никогда**;
+- только если внутри единственного блочного `capeCraft { ... }` нет активного
+  ключа `relay` (в т.ч. в форме `relay = { ... }`); существующий `relay` не
+  перезаписывается;
+- вставка **точечная по токенам** перед закрывающей `}` блока (позиции берутся из
+  токенов с пустым env, колонка переводится из кодпоинтов через
+  `offsetByCodePoints`), **не сериализацией AST** — иначе стёрлись бы комментарии,
+  порядок и форматирование. Однострочный блок получает перевод строки, CRLF
+  сохраняется;
+- **отказы** (файл возвращается байт в байт, mtime не меняется): ошибка парсинга
+  до или после вставки, `capeCraft` не ровно один раз, `capeCraft = { ... }`
+  (`VDict` — там запятые вместо переводов строк);
+- запись через `Files.createTempFile` рядом + `ATOMIC_MOVE` (fallback на
+  `REPLACE_EXISTING`) с удалением `.tmp` в `finally`. При отказе ничего не пишется.
+
+Если `.kn` нет, но есть legacy `.crn` — читается `.crn`, дефолт не создаётся.
+Закрыто тестами `CapeConfigFilesTest` и `RelayConfigMigrationTest`.
+
+## Релей чужих URL (`1.4.0`, `relay/` + `RelayHttpFetcher`)
+
+Публичный релей: `https://capecraft-relay.i3667563.workers.dev` (Worker
+`capecraft-relay` в аккаунте `927749e2f4f28c59b9e803c05dd27338`, `workers_dev =
+true`, без custom domain; другие воркеры аккаунта не трогать). Живёт в `relay/`:
+чистый ESM JS без зависимостей и сборки, деплой — `cd relay && npx wrangler deploy`
+(через `wrangler.CMD` в PowerShell).
+
+Инварианты, которые нельзя ломать:
+
+- **Релей только для чужих `DECLARED`-наборов.** `CapeRegistry.orderFor` ставит
+  `viaRelay = relaySettings.enabled && decision == DECLARED`; `SELF` и
+  `FORCED_LOCAL` идут через обычный `fetcher` напрямую. `viaRelay` входит в
+  `fingerprint(...)` — иначе переключение флага не перезагрузило бы уже
+  закэшированный набор.
+- **Никогда не откатываться на прямой запрос к цели.** `RelayHttpFetcher` ходит
+  только на `baseUrl` (`http`/`https` с хостом, иначе `FetchError` до сети) и при
+  любой ошибке (таймаут, не-2xx, `ImageDecoder` упал позже) бросает `FetchError`.
+  Прямой `HttpFetcher` к цели в релей-режиме не вызывается — прямой откат слил бы
+  IP зрителя владельцу маячка. Ошибки чтения тела ограничены `readNBytes(limit + 1)`.
+- **`type = "json"` обрабатывает сам релей** (`?url=...&extract=...`): клиент не
+  скачивает чужой JSON и не парсит его локально. `Resolved.NetImage` берётся из
+  общего `networkImages` через `CompositeFetcher(net = ...)`; `File`/`NetImage`
+  в `RelayHttpFetcher.fetch` прямо отвергаются.
+- **Релей отдаёт только поддерживаемые картинки**: PNG (сигнатура + `IHDR`, байты
+  отдаются как есть — stacked нарезает мод по `tEXt`/`iTXt`), GIF, lossless WebP
+  (`VP8L`, включая raw `0x2F`). Никаких JPEG, lossy `VP8 ` и lossy `ANMF`. Клиент
+  всё равно прогоняет ответ через `ImageDecoder` в `CapeRegistry.loadInBackground`.
+- **`SyncRosterPolicy` и `allowForeignUrls`**: параметр `relayEnabled` (третий
+  аргумент, дефолт `false` для старых вызовов). При `relay.enabled = true` чужие
+  `url`/`json` из роустера принимаются и без `allowForeignUrls`, но идут только
+  через релей. При `relay.enabled = false` действует старое правило
+  `allowForeignUrls` (дефолт `false` — чужие `url`/`json` отбрасываются).
+- **`CapeSyncClient` держит `lastRoster`** (`@Volatile`, сбрасывается на
+  `DISCONNECT`). При `/cp reload` (`CapeCommands`) вызываются
+  `CapeSyncClient.applySettings(cfg.serverSync, cfg.relay)` и
+  `registry.applyRelaySettings(cfg.relay)`: сервер не шлёт снимок с той же
+  ревизией повторно, поэтому при смене `allowForeignUrls` или `relay.enabled`
+  клиент сам пересчитывает `applyRosterFunctions(lastRoster)` на главном потоке
+  (`Minecraft.execute`). `publishOwnedImages()` остаётся только в `applyRoster`.
+- **Кэш и лимиты релея без KV**: `caches.default` с синтетическими ключами,
+  single-flight `inflight` в памяти изолята, stale-while-revalidate (окно
+  `min(freshSec, 24 ч)` у картинок, 60 с у JSON), негативный кэш 15 с, in-memory
+  лимит 120 req/min на IP. TTL картинок: `no-store` → 30 с, `max-age` → clamp
+  60 с..7 д, дефолт 24 ч; JSON: `no-store` → 10 с, clamp 5..3600 с, дефолт 30 с.
+  `extract` входит в ключ кэша.
+- **CI**: в `.github/workflows/ci.yml` есть job `relay` (`node --test` в `relay/`,
+  запускать именно так, без аргумента `test/` — иначе Node 24 ругается на
+  каталог), `release.needs = [build, relay]`.
 
 ## Провайдер: только id-ссылка, никогда не мутабельный алиас
 

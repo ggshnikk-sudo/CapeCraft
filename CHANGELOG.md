@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.4.0 — 2026-12-29
+
+### Релей чужих URL на Cloudflare Workers
+
+- **Чужие `url`/`json` из Sync больше не выдают IP зрителя.** По умолчанию такие
+  ссылки скачиваются через публичный релей `https://capecraft-relay.i3667563.workers.dev`
+  с IP Cloudflare. Релей — чистый API без UI, отдаёт только проверенные PNG/stacked
+  PNG, GIF и lossless WebP; `extract` для `type = "json"` выполняется на релее.
+- **Без прямого отката.** При недоступности релея или ошибке провайдер просто
+  не срабатывает и идёт обычный fallback набор. Свои локальные провайдеры, а
+  также наборы `FORCED_LOCAL` релей не используют — они качаются напрямую.
+- **`allowForeignUrls` работает только при выключенном релее.** При
+  `relay.enabled = false` действует прежнее правило (дефолт `false` — чужие
+  ссылки отбрасываются). `allowForeignUrls = true` при выключенном релее снова
+  разрешает прямые запросы.
+- **Автодописывание `relay` в старый `config/capecraft.kn`** (`RelayConfigMigration`):
+  точечная вставка по токенам перед `}` единственного блочного `capeCraft` без
+  существующего `relay`, комментарии и провайдеры не меняются, запись через
+  временный файл и атомарный перенос после проверки парсером. `.crn` и
+  `CAPECRAFT_CONFIG` не трогаются.
+- **Настройка релея:** `capeCraft.relay.enabled` / `capeCraft.relay.url`,
+  `CAPECRAFT_RELAY_ENABLED` / `CAPECRAFT_RELAY_URL`, `-Dcapecraft.relay.*`.
+  Переключение настроек на лету (`/cp reload`) пересчитывает последний принятый
+  роустер на клиенте (`CapeSyncClient.lastRoster`) и сбрасывает отпечатки/текстуры
+  чужих наборов (`CapeRegistry.applyRelaySettings`). Статус выводится в `/cp status`.
+- Релей лежит в `relay/` (ESM JS без зависимостей, `wrangler deploy`), тесты — в
+  CI job `relay` (`node --test`), релиз зависит от `build` и `relay`.
+
 ## 1.3.1 — 2026-10-02
 
 ### Плащи до 20 МБ

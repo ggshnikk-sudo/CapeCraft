@@ -95,12 +95,21 @@ internal val DEFAULT_KN_TEXT: String = """
                     # на сервер и оттуда ко всем, кто на меня смотрит. Выключено
                     # по умолчанию. У `http`/`json` отдельного согласия не нужно.
                     shareLocalProviders = false
-                    # Принимать ли чужие объявления с чужим `http`-адресом.
-                    # Выключено по умолчанию: иначе мой рендер становится маячком
-                    # для адресов, придуманных другим игроком.
+                    # Разрешать ли ПРЯМОЙ запрос к чужому `http`-адресу, когда релей ниже выключен.
+                    # Выключено по умолчанию: иначе мой рендер становится маячком для чужого адреса.
+                    # Пока relay.enabled = true, чужие `url`/`json` принимаются и идут только через релей.
                     allowForeignUrls = false
                     # Замедлять запросы картинок, пока нет ответа.
                     backoff = true
+                }
+                relay {
+                    # Идти ли за чужими `url`/`json`-плащами через релей вместо прямого запроса.
+                    # Релей открывает адрес со своего IP и отдаёт только картинку — владелец чужой
+                    # ссылки не узнаёт твой IP. Свои провайдеры всегда идут напрямую (без релея).
+                    enabled = true
+                    # Адрес релея (публичный по умолчанию, можно указать свой Cloudflare Worker).
+                    # Если релей недоступен или отклонил файл, прямой запрос НЕ выполняется.
+                    url = "https://capecraft-relay.i3667563.workers.dev"
                 }
             }
 """.trimIndent()
@@ -117,6 +126,11 @@ class CapeConfig {
     /** Настройки синхронизации с сервером (блок `capeCraft.serverSync`). */
     @Volatile
     var serverSync: ServerSyncSettings = ServerSyncSettings()
+        private set
+
+    /** Настройки релея чужих URL (блок `capeCraft.relay`). */
+    @Volatile
+    var relay: RelaySettings = RelaySettings()
         private set
 
     @Volatile
@@ -169,6 +183,21 @@ class CapeConfig {
             // чем пользоваться, но не тот источник, который он просил.
             resolution.warning?.let { CapeCraftLog.LOGGER.warn("CapeCraft: {}", it) }
             if (resolution.createDefault) writeDefault()
+            // Разовое дописывание нового блока `relay` в старый конфиг. Только
+            // стандартный config/capecraft.kn: чужой `.crn` (у него свои соглашения)
+            // и внешний файл из `CAPECRAFT_CONFIG` мод не переписывает никогда.
+            if (!resolution.fromEnv && resolution.file == path) {
+                try {
+                    if (RelayConfigMigration.migrateFileIfNeeded(path)) {
+                        CapeCraftLog.LOGGER.info(
+                            "CapeCraft: в {} дописан блок capeCraft.relay (настройки и провайдеры сохранены)",
+                            path,
+                        )
+                    }
+                } catch (e: Exception) {
+                    CapeCraftLog.LOGGER.warn("CapeCraft: не удалось дописать блок relay в {}: {}", path, e.message)
+                }
+            }
             // Незаданная переменная окружения — не поломка конфига: парсер
             // подставляет пустую строку, а плащ без адреса просто не грузится.
             // Но молчать об этом нельзя: `url = "$HOST/api"` и `url = ""` в
@@ -186,6 +215,7 @@ class CapeConfig {
             providers = ProviderLoader.load(cfg)
             limits = parseLimits(cfg)
             serverSync = ServerSyncSettings.parse(cfg)
+            relay = RelaySettings.parse(cfg)
             dev.ggtv.capecraft.api.CapeApiHolder.api.config.loadFrom(cfg)
             lastError = null
         } catch (e: Exception) {

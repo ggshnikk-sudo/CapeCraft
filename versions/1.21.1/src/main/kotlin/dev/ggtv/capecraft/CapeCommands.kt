@@ -44,7 +44,8 @@ object CapeCommands {
         // команда «перезагрузить мод», а не «пнуть провайдеров».
         val cfg = CapeCraftClient.config
         cfg.reload()
-        CapeSyncClient.applySettings(cfg.serverSync)
+        CapeSyncClient.applySettings(cfg.serverSync, cfg.relay)
+        registry.applyRelaySettings(cfg.relay)
         registry.reloadAll(cfg.providers, cfg.limits, cfg.rootFor())
         // В v2 запроса нет: клиент сам объявляет набор. После перезагрузки
         // конфига объявляем сразу, иначе остальные до следующего изменения
@@ -174,6 +175,15 @@ object CapeCommands {
             ctx.source.sendFeedback(Text.literal("Переопределение из окружения: $override"))
         }
         ctx.source.sendFeedback(Text.literal("Объектов с набором: ${registry.knownObjectIds().size}"))
+        say(
+            ctx,
+            if (cfg.relay.enabled) {
+                "Релей чужих URL: включён (${cfg.relay.url})"
+            } else {
+                "Релей чужих URL: выключен (прямые чужие URL: " +
+                    if (cfg.serverSync.allowForeignUrls) "разрешены)" else "запрещены)"
+            },
+        )
         // Сколько объектов носит мой набор принудительно: без мода, с
         // выключенной синхронизацией или на сервере не-CapeCraft. Пока их
         // нет, правило либо ещё не сработало (срок ожидания), либо все

@@ -98,6 +98,10 @@ object CapeConfigEnv {
             ?: propertySource(rooted)
     }
 
+    /** Скалярная опция [key] как строка; [fallback] — значение из файла. */
+    fun stringOr(key: String, fallback: String): String =
+        lookup(key)?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+
     /** Скалярная опция [key] как число; [fallback] — значение из файла. */
     fun longOr(key: String, fallback: Long): Long {
         val raw = lookup(key)?.trim() ?: return fallback
@@ -162,6 +166,8 @@ object CapeConfigEnv {
             "$ROOT.serverSync.requireServer",
             "$ROOT.serverSync.allowFileProviders",
             "$ROOT.serverSync.backoff",
+            "$ROOT.relay.enabled",
+            "$ROOT.relay.url",
         )
         return keys.mapNotNull { key ->
             val raw = lookup(key)?.trim() ?: return@mapNotNull null

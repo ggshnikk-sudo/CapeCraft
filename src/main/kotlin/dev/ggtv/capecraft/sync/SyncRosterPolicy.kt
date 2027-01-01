@@ -135,13 +135,21 @@ object SyncRosterPolicy {
      * Такой провайдер пропускается, и владелец на своём клиенте всё равно
      * покажет свой плащ обычным локальным путём.
      */
-    fun toLocalProvider(cape: ActiveCape, allowForeignUrls: Boolean = true): Provider? {
+    fun toLocalProvider(
+        cape: ActiveCape,
+        allowForeignUrls: Boolean = true,
+        relayEnabled: Boolean = false,
+    ): Provider? {
         if (cape.kind == ActiveCape.Kind.ADDON) return null
-        // Чужой http/json без разрешения владельца не трогаем: это его выбор —
-        // не заставлять меня ходить по ссылкам, которые придумал кто-то другой.
+        // Чужой http/json принимаем либо с прямого разрешения владельца
+        // (`allowForeignUrls`), либо если включён релей, который пойдёт на чужой
+        // адрес своим IP и отдаст мне только проверенную картинку. При выключенных
+        // обоих ссылку отбрасываем — это защита от чужого маячка.
         // `file` сюда не попадает: там на проводе только хэш, и картинку я беру
         // у сервера, а не у чужого адреса.
-        if (!allowForeignUrls && (cape.kind == ActiveCape.Kind.URL || cape.kind == ActiveCape.Kind.JSON)) {
+        if (!allowForeignUrls && !relayEnabled &&
+            (cape.kind == ActiveCape.Kind.URL || cape.kind == ActiveCape.Kind.JSON)
+        ) {
             return null
         }
         val localCondition = cape.condition?.toLocal()
@@ -190,6 +198,9 @@ object SyncRosterPolicy {
      * разложит список по приоритету, а перестановка здесь означала бы, что
      * цепочка fallback'ов у чужого плаща собрана не как её задумал владелец.
      */
-    fun toLocalProviders(capes: List<ActiveCape>, allowForeignUrls: Boolean = true): List<Provider> =
-        capes.mapNotNull { toLocalProvider(it, allowForeignUrls) }
+    fun toLocalProviders(
+        capes: List<ActiveCape>,
+        allowForeignUrls: Boolean = true,
+        relayEnabled: Boolean = false,
+    ): List<Provider> = capes.mapNotNull { toLocalProvider(it, allowForeignUrls, relayEnabled) }
 }

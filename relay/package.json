@@ -1,0 +1,11 @@
+{
+  "name": "capecraft-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure-API Cloudflare Workers relay for CapeCraft foreign cape URLs",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy"
+  }
+}

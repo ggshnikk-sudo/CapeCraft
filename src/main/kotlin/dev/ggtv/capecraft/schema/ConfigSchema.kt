@@ -696,7 +696,8 @@ object ConfigSchema {
             Field(
                 name = "allowForeignUrls",
                 type = SchemaType.BOOL,
-                doc = "Принимать плащи по чужим `http`-адресам.",
+                doc = "Разрешить прямой запрос к чужим `http`-адресам, когда выключен `relay.enabled`. " +
+                    "При включённом релее чужие URL и так ходят только через релей.",
                 def = d.allowForeignUrls.toString(),
             ),
             Field(
@@ -735,6 +736,26 @@ object ConfigSchema {
         )
     }
 
+    private fun relay(): List<Field> {
+        val d = dev.ggtv.capecraft.RelaySettings()
+        return listOf(
+            Field(
+                name = "enabled",
+                type = SchemaType.BOOL,
+                doc = "Ходить за чужими `url`/`json`-плащами через релей, а не напрямую. " +
+                    "Чужой сервер видит IP релея, а не мой.",
+                def = d.enabled.toString(),
+            ),
+            Field(
+                name = "url",
+                type = SchemaType.STR,
+                doc = "Адрес релея (свой воркер из `relay/` репозитория или публичный). " +
+                    "При ошибке релея прямой запрос не выполняется.",
+                def = d.url,
+            ),
+        )
+    }
+
     /** Дерево от корня файла. */
     val root: Field = Field(
         name = ROOT,
@@ -758,6 +779,12 @@ object ConfigSchema {
                 type = SchemaType.BLOCK,
                 doc = "Синхронизация набора с сервером.",
                 children = serverSync(),
+            ),
+            Field(
+                name = "relay",
+                type = SchemaType.BLOCK,
+                doc = "Релей для чужих URL из синхронизации.",
+                children = relay(),
             ),
             Field(
                 name = "addons",
